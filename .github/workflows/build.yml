@@ -2,71 +2,80 @@ name: Build Radio Rivages APK
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
+    tags: ['v*-recette']
   pull_request:
-    branches: [ main ]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
-
     steps:
-    - uses: actions/checkout@v4
-
-    - name: Set up Java
-      uses: actions/setup-java@v3
-      with:
-        java-version: '17'
-        distribution: 'temurin'
-
-    - name: Setup Android SDK
-      uses: android-actions/setup-android@v2
-
-    - name: Create keystore directory
-      run: mkdir -p ~/.android
-
-    - name: Generate debug keystore
-      run: |
-        keytool -genkey -v -keystore ~/.android/debug.keystore -keyalg RSA \
-          -keysize 2048 -validity 10000 -alias androiddebugkey \
-          -keypass android -storepass android \
-          -dname "CN=Android Debug,O=Android,C=US"
-
-    - name: Make gradlew executable
-      run: chmod +x gradlew
-
-    - name: Run lint
-      run: ./gradlew lint --stacktrace
-
-    - name: Build APK
-      run: ./gradlew assembleRelease --stacktrace
-
-    - name: Verify APK signature
-      run: |
-        apksigner verify --print-certs app/build/outputs/apk/release/app-release-unsigned.apk
-
-    - name: Check APK info
-      run: |
-        aapt dump badging app/build/outputs/apk/release/app-release-unsigned.apk | head -20
-
-    - name: Calculate SHA-256
-      run: |
-        sha256sum app/build/outputs/apk/release/app-release-unsigned.apk
-
-    - name: Upload APK as artifact
-      uses: actions/upload-artifact@v3
-      with:
-        name: radio-rivages-apk
-        path: app/build/outputs/apk/release/app-release-unsigned.apk
-        retention-days: 30
-
-    - name: Get build info
-      run: |
-        echo "=== BUILD COMPLETE ===" >> $GITHUB_STEP_SUMMARY
-        echo "APK: app/build/outputs/apk/release/app-release-unsigned.apk" >> $GITHUB_STEP_SUMMARY
-        echo "SHA-256: $(sha256sum app/build/outputs/apk/release/app-release-unsigned.apk | cut -d' ' -f1)" >> $GITHUB_STEP_SUMMARY
-        echo "Size: $(ls -lh app/build/outputs/apk/release/app-release-unsigned.apk | awk '{print $5}')" >> $GITHUB_STEP_SUMMARY
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Install Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Build and lint
+        run: gradle --no-daemon :app:lintDebug :app:assembleDebug
+      - name: Verify and package
+        run: |
+          set -euo pipefail
+          mkdir delivery
+          cp app/build/outputs/apk/debug/app-debug.apk delivery/Radio-Rivages.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs delivery/Radio-Rivages.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging delivery/Radio-Rivages.apk | sed -n '1p'
+          cd delivery
+          sha256sum Radio-Rivages.apk | tee Radio-Rivages.apk.sha256
+          stat -c '%s octets' Radio-Rivages.apk
+      - name: Enable the Android emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Verify installation and launch
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: |
+            adb install delivery/Radio-Rivages.apk
+            adb shell am start -W -n net.lefil.radio/com.google.androidbrowserhelper.trusted.LauncherActivity | tee delivery/android-launch.txt
+            grep -q '^Status: ok' delivery/android-launch.txt
+            adb shell pidof net.lefil.radio
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Radio-Rivages-Android
+          path: delivery/
+          if-no-files-found: error
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Radio-Rivages-Android
+      - run: |
+          sha256sum -c Radio-Rivages.apk.sha256
+          tag=v1.0.0-recette
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            exit 0
+          fi
+          gh release create "$tag" Radio-Rivages.apk Radio-Rivages.apk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Radio Rivages v1.0.0-recette" --notes "APK TWA de recette. Accès direct à https://radio.le-fil.net/"
+        env:
+          GH_TOKEN: ${{ github.token }}
