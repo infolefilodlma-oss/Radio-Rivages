@@ -71,7 +71,9 @@ jobs:
             adb install delivery/Radio-Rivages.apk
             adb shell am start -W -n net.lefil.radio/com.google.androidbrowserhelper.trusted.LauncherActivity | tee delivery/android-launch.txt
             grep -q '^Status: ok' delivery/android-launch.txt
-            adb shell pidof net.lefil.radio
+            sleep 20
+            adb logcat -b crash -d | tee delivery/android-crash.txt
+            if grep -q 'Process: net.lefil.radio,' delivery/android-crash.txt; then exit 1; fi
       - uses: actions/upload-artifact@v4
         with:
           name: Radio-Rivages-Android
@@ -89,10 +91,10 @@ jobs:
           name: Radio-Rivages-Android
       - run: |
           sha256sum -c Radio-Rivages.apk.sha256
-          tag=v1.0.1-recette
+          tag=v1.0.2-recette
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             exit 0
           fi
-          gh release create "$tag" Radio-Rivages.apk Radio-Rivages.apk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Radio Rivages v1.0.1-recette" --notes "APK TWA de recette. Accès direct à https://radio.le-fil.net/"
+          gh release create "$tag" Radio-Rivages.apk Radio-Rivages.apk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Radio Rivages v1.0.2-recette" --notes "APK TWA de recette. Accès direct à https://le-fil.net/radio/index.html"
         env:
           GH_TOKEN: ${{ github.token }}
