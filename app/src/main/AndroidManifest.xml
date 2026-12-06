@@ -45,7 +45,7 @@
                 android:name="com.google.androidbrowserhelper.trusted.NAVIGATION_BAR_COLOR"
                 android:resource="@color/nav_bar_color" />
 
-            <intent-filter android:autoVerify="true">
+            <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
