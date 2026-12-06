@@ -1,0 +1,72 @@
+name: Build Radio Rivages APK
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Java
+      uses: actions/setup-java@v3
+      with:
+        java-version: '17'
+        distribution: 'temurin'
+
+    - name: Setup Android SDK
+      uses: android-actions/setup-android@v2
+
+    - name: Create keystore directory
+      run: mkdir -p ~/.android
+
+    - name: Generate debug keystore
+      run: |
+        keytool -genkey -v -keystore ~/.android/debug.keystore -keyalg RSA \
+          -keysize 2048 -validity 10000 -alias androiddebugkey \
+          -keypass android -storepass android \
+          -dname "CN=Android Debug,O=Android,C=US"
+
+    - name: Make gradlew executable
+      run: chmod +x gradlew
+
+    - name: Run lint
+      run: ./gradlew lint --stacktrace
+
+    - name: Build APK
+      run: ./gradlew assembleRelease --stacktrace
+
+    - name: Verify APK signature
+      run: |
+        apksigner verify --print-certs app/build/outputs/apk/release/app-release-unsigned.apk
+
+    - name: Check APK info
+      run: |
+        aapt dump badging app/build/outputs/apk/release/app-release-unsigned.apk | head -20
+
+    - name: Calculate SHA-256
+      run: |
+        sha256sum app/build/outputs/apk/release/app-release-unsigned.apk
+
+    - name: Upload APK as artifact
+      uses: actions/upload-artifact@v3
+      with:
+        name: radio-rivages-apk
+        path: app/build/outputs/apk/release/app-release-unsigned.apk
+        retention-days: 30
+
+    - name: Get build info
+      run: |
+        echo "=== BUILD COMPLETE ===" >> $GITHUB_STEP_SUMMARY
+        echo "APK: app/build/outputs/apk/release/app-release-unsigned.apk" >> $GITHUB_STEP_SUMMARY
+        echo "SHA-256: $(sha256sum app/build/outputs/apk/release/app-release-unsigned.apk | cut -d' ' -f1)" >> $GITHUB_STEP_SUMMARY
+        echo "Size: $(ls -lh app/build/outputs/apk/release/app-release-unsigned.apk | awk '{print $5}')" >> $GITHUB_STEP_SUMMARY
